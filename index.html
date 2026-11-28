@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maze Runner</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  color-scheme:light;
+  --paper:#e9f2ec; --grid:#cfe0d6; --wall:#16324f; --player:#e8503a; --goal:#2f9e6e; --trail:#bcd6c6; --text:#16324f; --btn:#16324f; --btnt:#e9f2ec;
+  box-sizing:border-box; padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){color-scheme:dark;--paper:#10243a;--grid:#1a3550;--wall:#d8e8f5;--player:#ff7a5c;--goal:#4cc99a;--trail:#1f4466;--text:#d8e8f5;--btn:#d8e8f5;--btnt:#10243a}
+}
+:root[data-theme="dark"]{color-scheme:dark;--paper:#10243a;--grid:#1a3550;--wall:#d8e8f5;--player:#ff7a5c;--goal:#4cc99a;--trail:#1f4466;--text:#d8e8f5;--btn:#d8e8f5;--btnt:#10243a}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--paper);color:var(--text);font-family:"Bricolage Grotesque",system-ui,-apple-system,"Segoe UI",sans-serif;
+  background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:24px 24px;
+  display:flex;flex-direction:column;align-items:center;padding:16px 12px 24px;touch-action:manipulation}
+h1{font-size:2rem;margin:4px 0 2px;font-weight:700;letter-spacing:-.02em}
+.sub{margin:0 0 12px;font-size:.95rem;opacity:.8;text-align:center}
+.stats{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap;justify-content:center}
+.stat{background:var(--paper);border:2px solid var(--wall);border-radius:10px;padding:6px 12px;min-width:84px;text-align:center}
+.stat b{display:block;font-size:1.25rem;font-variant-numeric:tabular-nums}
+.stat span{font-size:.8rem;opacity:.75}
+.board{position:relative;width:100%;max-width:560px}
+canvas{display:block;width:100%;aspect-ratio:1;background:var(--paper);border:3px solid var(--wall);border-radius:6px;touch-action:none}
+.overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:color-mix(in srgb,var(--paper) 88%,transparent);text-align:center;padding:20px;border-radius:6px}
+.overlay.show{display:flex}
+.overlay h2{margin:0 0 6px;font-size:1.8rem}
+.overlay p{margin:0 0 14px}
+button{font:inherit;font-weight:700;background:var(--btn);color:var(--btnt);border:0;border-radius:10px;padding:10px 18px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--player);outline-offset:2px}
+.row{display:flex;gap:10px;margin-top:14px}
+.row button.alt{background:transparent;color:var(--text);border:2px solid var(--wall)}
+.pad{display:grid;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(2,56px);gap:6px;margin-top:14px}
+.pad button{padding:0;font-size:1.4rem}
+.pad .u{grid-column:2;grid-row:1}.pad .l{grid-column:1;grid-row:2}.pad .d{grid-column:2;grid-row:2}.pad .r{grid-column:3;grid-row:2}
+.hint{margin-top:12px;font-size:.85rem;opacity:.75;text-align:center}
+</style>
+</head>
+<body>
+<h1>Maze Runner</h1>
+<p class="sub">Get the red dot to the green square.</p>
+<div class="stats">
+  <div class="stat"><b id="lvl">1</b><span>Level</span></div>
+  <div class="stat"><b id="time">0.0s</b><span>Time</span></div>
+  <div class="stat"><b id="mv">0</b><span>Moves</span></div>
+  <div class="stat"><b id="best">–</b><span>Best</span></div>
+</div>
+<div class="board">
+  <canvas id="c" aria-label="Maze board"></canvas>
+  <div class="overlay" id="ov">
+    <div><h2 id="ovt">Maze solved!</h2><p id="ovp"></p><button id="next">Next level</button></div>
+  </div>
+</div>
+<div class="pad" aria-label="Move controls">
+  <button class="u" data-d="0,-1" aria-label="Up">▲</button>
+  <button class="l" data-d="-1,0" aria-label="Left">◀</button>
+  <button class="d" data-d="0,1" aria-label="Down">▼</button>
+  <button class="r" data-d="1,0" aria-label="Right">▶</button>
+</div>
+<div class="row">
+  <button class="alt" id="again">New maze</button>
+  <button class="alt" id="reset">Restart game</button>
+</div>
+<p class="hint">Use arrow keys or WASD, swipe on the maze, or tap the arrows.</p>
+
+<script>
+(function(){
+  var cv=document.getElementById('c'),ctx=cv.getContext('2d');
+  var N,grid,px,py,moves,t0,timer,elapsed,level=1,won=false,trail,bests={};
+  var $=function(i){return document.getElementById(i)};
+  try{var s=localStorage.getItem('maze-bests');if(s)bests=JSON.parse(s)||{}}catch(e){}
+
+  function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
+
+  function gen(n){
+    var g=new Array(n*n).fill(15),seen=new Array(n*n).fill(false),st=[0];seen[0]=true;
+    var D=[[0,-1,1,4],[1,0,2,8],[0,1,4,1],[-1,0,8,2]];
+    while(st.length){
+      var cur=st[st.length-1],x=cur%n,y=(cur/n)|0,opts=[];
+      for(var i=0;i<4;i++){var nx=x+D[i][0],ny=y+D[i][1];
+        if(nx>=0&&ny>=0&&nx<n&&ny<n&&!seen[ny*n+nx])opts.push(i)}
+      if(!opts.length){st.pop();continue}
+      var d=D[opts[(Math.random()*opts.length)|0]],nx2=x+d[0],ny2=y+d[1],ni=ny2*n+nx2;
+      g[cur]&=~d[2];g[ni]&=~d[3];seen[ni]=true;st.push(ni);
+    }
+    return g;
+  }
+
+  function start(){
+    N=Math.min(6+(level-1)*2,26);
+    grid=gen(N);px=0;py=0;moves=0;won=false;elapsed=0;t0=null;trail={'0,0':1};
+    clearInterval(timer);timer=null;
+    $('ov').classList.remove('show');
+    $('lvl').textContent=level;$('mv').textContent=0;$('time').textContent='0.0s';
+    $('best').textContent=bests[level]!=null?bests[level].toFixed(1)+'s':'–';
+    size();
+  }
+
+  function size(){
+    var w=cv.clientWidth,dpr=window.devicePixelRatio||1;
+    cv.width=Math.round(w*dpr);cv.height=Math.round(w*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);draw();
+  }
+
+  function draw(){
+    var w=cv.clientWidth,c=w/N;
+    ctx.clearRect(0,0,w,w);
+    ctx.fillStyle=css('--paper');ctx.fillRect(0,0,w,w);
+    ctx.fillStyle=css('--trail');
+    for(var k in trail){var p=k.split(',');ctx.fillRect(p[0]*c+1,p[1]*c+1,c-2,c-2)}
+    ctx.fillStyle=css('--goal');
+    ctx.fillRect((N-1)*c+c*.2,(N-1)*c+c*.2,c*.6,c*.6);
+    ctx.strokeStyle=css('--wall');ctx.lineWidth=Math.max(2,c*.09);ctx.lineCap='round';
+    ctx.beginPath();
+    for(var y=0;y<N;y++)for(var x=0;x<N;x++){
+      var v=grid[y*N+x],X=x*c,Y=y*c;
+      if(v&1){ctx.moveTo(X,Y);ctx.lineTo(X+c,Y)}
+      if(v&2){ctx.moveTo(X+c,Y);ctx.lineTo(X+c,Y+c)}
+      if(v&4){ctx.moveTo(X,Y+c);ctx.lineTo(X+c,Y+c)}
+      if(v&8){ctx.moveTo(X,Y);ctx.lineTo(X,Y+c)}
+    }
+    ctx.stroke();
+    ctx.fillStyle=css('--player');ctx.beginPath();
+    ctx.arc(px*c+c/2,py*c+c/2,c*.28,0,Math.PI*2);ctx.fill();
+  }
+
+  function tick(){elapsed=(performance.now()-t0)/1000;$('time').textContent=elapsed.toFixed(1)+'s'}
+
+  function move(dx,dy){
+    if(won)return;
+    var v=grid[py*N+px];
+    if(dx===1&&(v&2))return;if(dx===-1&&(v&8))return;
+    if(dy===1&&(v&4))return;if(dy===-1&&(v&1))return;
+    px+=dx;py+=dy;moves++;trail[px+','+py]=1;
+    $('mv').textContent=moves;
+    if(!timer){t0=performance.now();timer=setInterval(tick,100)}
+    draw();
+    if(px===N-1&&py===N-1)win();
+  }
+
+  function win(){
+    won=true;clearInterval(timer);timer=null;tick();
+    var isBest=bests[level]==null||elapsed<bests[level];
+    if(isBest){bests[level]=elapsed;try{localStorage.setItem('maze-bests',JSON.stringify(bests))}catch(e){}}
+    $('best').textContent=bests[level].toFixed(1)+'s';
+    $('ovt').textContent=isBest?'New best time!':'Maze solved!';
+    $('ovp').textContent=elapsed.toFixed(1)+' seconds, '+moves+' moves. Next maze is '+Math.min(N+2,26)+' × '+Math.min(N+2,26)+'.';
+    $('ov').classList.add('show');$('next').focus();
+  }
+
+  document.addEventListener('keydown',function(e){
+    var m={ArrowUp:[0,-1],w:[0,-1],W:[0,-1],ArrowDown:[0,1],s:[0,1],S:[0,1],ArrowLeft:[-1,0],a:[-1,0],A:[-1,0],ArrowRight:[1,0],d:[1,0],D:[1,0]}[e.key];
+    if(m){e.preventDefault();move(m[0],m[1])}
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.pad button'),function(b){
+    b.addEventListener('click',function(){var d=b.dataset.d.split(',');move(+d[0],+d[1])});
+  });
+  var sx,sy;
+  cv.addEventListener('touchstart',function(e){sx=e.touches[0].clientX;sy=e.touches[0].clientY},{passive:true});
+  cv.addEventListener('touchend',function(e){
+    var t=e.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy;
+    if(Math.max(Math.abs(dx),Math.abs(dy))<20)return;
+    if(Math.abs(dx)>Math.abs(dy))move(dx>0?1:-1,0);else move(0,dy>0?1:-1);
+  });
+  $('next').addEventListener('click',function(){level++;start()});
+  $('again').addEventListener('click',start);
+  $('reset').addEventListener('click',function(){level=1;start()});
+  window.addEventListener('resize',size);
+  if(window.matchMedia)window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',draw);
+  start();
+})();
+</script>
+</body>
+</html>
